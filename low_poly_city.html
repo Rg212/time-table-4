@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Low Poly Open World Prototype</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; }
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px;
+            border-radius: 5px;
+            pointer-events: none;
+            user-select: none;
+        }
+        h1 { margin: 0 0 5px 0; font-size: 1.2rem; text-transform: uppercase; letter-spacing: 1px; }
+        p { margin: 0; font-size: 0.9rem; }
+        .key { color: #ffd700; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <h1>Low Poly City</h1>
+        <p>Move: <span class="key">W, A, S, D</span> or Arrows</p>
+        <p>Sprint: <span class="key">Shift</span></p>
+        <p>Jump: <span class="key">Space</span></p>
+        <p>Look: <span class="key">Mouse</span></p>
+    </div>
+
+    <!-- Import Three.js and dependencies from CDN -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+        // --- Configuration ---
+        const WORLD_SIZE = 2000;
+        const BUILDING_COUNT = 400;
+        const PLAYER_SPEED = 10.0;
+        const SPRINT_MULTIPLIER = 1.8;
+        const JUMP_FORCE = 15.0;
+        const GRAVITY = 30.0;
+
+        // --- Scene Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); // Sky blue
+        scene.fog = new THREE.Fog(0x87CEEB, 20, 150); // Distance fog for depth
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // --- Lighting ---
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6);
+        hemiLight.position.set(0, 200, 0);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(100, 200, 50);
+        dirLight.castShadow = true;
+        dirLight.shadow.camera.top = 100;
+        dirLight.shadow.camera.bottom = -100;
+        dirLight.shadow.camera.left = -100;
+        dirLight.shadow.camera.right = 100;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        scene.add(dirLight);
+
+        // --- Materials (Low Poly Style) ---
+        const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x3a5f0b, flatShading: true });
+        const roadMaterial = new THREE.MeshStandardMaterial({ color: 0x333333, flatShading: true });
+        
+        // Vibrant building colors
+        const buildingColors = [0xff6b6b, 0x4ecdc4, 0ffe66, 0xf7fff7, 0xff9f1c, 0x2ec4b6];
+        const buildingMaterials = buildingColors.map(c => new THREE.MeshStandardMaterial({ color: c, flatShading: true }));
+
+        // --- World Generation ---
+        
+        // Ground
+        const groundGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE);
+        const ground = new THREE.Mesh(groundGeo, groundMaterial);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // Buildings
+        const buildingGeo = new THREE.BoxGeometry(1, 1, 1);
+        // Move geometry pivot to bottom so scaling works upwards
+        buildingGeo.translate(0, 0.5, 0); 
+
+        const buildings = [];
+        const colliders = []; // For simple collision detection
+
+        for (let i = 0; i < BUILDING_COUNT; i++) {
+            const width = 5 + Math.random() * 15;
+            const depth = 5 + Math.random() * 15;
+            const height = 10 + Math.random() * 40;
+            
+            const matIndex = Math.floor(Math.random() * buildingMaterials.length);
+            const mesh = new THREE.Mesh(buildingGeo, buildingMaterials[matIndex]);
+            
+            // Random position avoiding center (spawn area)
+            let x, z;
+            do {
+                x = (Math.random() - 0.5) * (WORLD_SIZE - 100);
+                z = (Math.random() - 0.5) * (WORLD_SIZE - 100);
+            } while (Math.abs(x) < 20 && Math.abs(z) < 20); // Keep spawn clear
+
+            mesh.position.set(x, 0, z);
+            mesh.scale.set(width, height, depth);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            
+            scene.add(mesh);
+            buildings.push(mesh);
+
+            // Simple bounding box for collision
+            const box = new THREE.Box3().setFromObject(mesh);
+            colliders.push(box);
+        }
+
+        // Roads (Simple grid lines visual trick)
+        const roadGeo = new THREE.PlaneGeometry(WORLD_SIZE, 20);
+        for(let i = -10; i <= 10; i++) {
+            const road1 = new THREE.Mesh(roadGeo, roadMaterial);
+            road1.rotation.x = -Math.PI / 2;
+            road1.position.set(i * 100, 0.1, 0);
+            road1.receiveShadow = true;
+            scene.add(road1);
+
+            const road2 = new THREE.Mesh(roadGeo, roadMaterial);
+            road2.rotation.x = -Math.PI / 2;
+            road2.rotation.z = Math.PI / 2;
+            road2.position.set(0, 0.1, i * 100);
+            road2.receiveShadow = true;
+            scene.add(road2);
+        }
+
+        // --- Player Setup ---
+        const playerGeo = new THREE.CapsuleGeometry(0.5, 1, 4, 8);
+        const playerMat = new THREE.MeshStandardMaterial({ color: 0xff0055, flatShading: true });
+        const player = new THREE.Mesh(playerGeo, playerMat);
+        player.position.y = 1;
+        player.castShadow = true;
+        scene.add(player);
+
+        // Player State
+        const playerState = {
+            velocity: new THREE.Vector3(),
+            direction: new THREE.Vector3(),
+            onGround: false,
+            speed: PLAYER_SPEED
+        };
+
+        // Controls
+        const controls = new PointerLockControls(camera, document.body);
+        
+        document.addEventListener('click', () => {
+            if (!controls.isLocked) controls.lock();
+        });
+
+        // Input Handling
+        const moveState = { forward: false, backward: false, left: false, right: false, sprint: false, jump: false };
+        
+        document.addEventListener('keydown', (event) => {
+            switch (event.code) {
+                case 'ArrowUp': case 'KeyW': moveState.forward = true; break;
+                case 'ArrowLeft': case 'KeyA': moveState.left = true; break;
+                case 'ArrowDown': case 'KeyS': moveState.backward = true; break;
+                case 'ArrowRight': case 'KeyD': moveState.right = true; break;
+                case 'ShiftLeft': moveState.sprint = true; break;
+                case 'Space': 
+                    if (playerState.onGround) {
+                        playerState.velocity.y = JUMP_FORCE;
+                        playerState.onGround = false;
+                    }
+                    break;
+            }
+        });
+
+        document.addEventListener('keyup', (event) => {
+            switch (event.code) {
+                case 'ArrowUp': case 'KeyW': moveState.forward = false; break;
+                case 'ArrowLeft': case 'KeyA': moveState.left = false; break;
+                case 'ArrowDown': case 'KeyS': moveState.backward = false; break;
+                case 'ArrowRight': case 'KeyD': moveState.right = false; break;
+                case 'ShiftLeft': moveState.sprint = false; break;
+            }
+        });
+
+        // --- Physics & Logic ---
+        const clock = new THREE.Clock();
+        const tempBox = new THREE.Box3();
+        const playerRadius = 0.5;
+
+        function checkCollision(newPos) {
+            tempBox.setFromCenterAndSize(newPos, new THREE.Vector3(playerRadius * 2, 2, playerRadius * 2));
+            for (const collider of colliders) {
+                if (tempBox.intersectsBox(collider)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const delta = Math.min(clock.getDelta(), 0.1);
+            
+            if (controls.isLocked) {
+                // Friction
+                playerState.velocity.x -= playerState.velocity.x * 10.0 * delta;
+                playerState.velocity.z -= playerState.velocity.z * 10.0 * delta;
+                
+                // Gravity
+                playerState.velocity.y -= GRAVITY * delta;
+
+                // Input Direction
+                playerState.direction.z = Number(moveState.forward) - Number(moveState.backward);
+                playerState.direction.x = Number(moveState.right) - Number(moveState.left);
+                playerState.direction.normalize();
+
+                // Apply Movement
+                const currentSpeed = moveState.sprint ? PLAYER_SPEED * SPRINT_MULTIPLIER : PLAYER_SPEED;
+                
+                if (moveState.forward || moveState.backward) {
+                    playerState.velocity.z -= playerState.direction.z * currentSpeed * 10.0 * delta; // Inverted for camera space
+                }
+                if (moveState.left || moveState.right) {
+                    playerState.velocity.x -= playerState.direction.x * currentSpeed * 10.0 * delta;
+                }
+
+                // Calculate potential new position based on camera direction
+                const camDir = new THREE.Vector3();
+                camera.getWorldDirection(camDir);
+                camDir.y = 0;
+                camDir.normalize();
+                
+                const camRight = new THREE.Vector3();
+                camRight.crossVectors(camDir, new THREE.Vector3(0, 1, 0)).normalize();
+
+                const moveVec = new THREE.Vector3();
+                if (moveState.forward) moveVec.add(camDir);
+                if (moveState.backward) moveVec.sub(camDir);
+                if (moveState.right) moveVec.add(camRight);
+                if (moveState.left) moveVec.sub(camRight);
+                
+                if (moveVec.length() > 0) moveVec.normalize();
+
+                const nextX = player.position.x - moveVec.x * currentSpeed * delta * (playerState.velocity.length() > 0.1 ? 1 : 0);
+                const nextZ = player.position.z - moveVec.z * currentSpeed * delta * (playerState.velocity.length() > 0.1 ? 1 : 0);
+                
+                // Simple X/Z Collision Check
+                if (!checkCollision(new THREE.Vector3(nextX, player.position.y, player.position.z))) {
+                    player.position.x = nextX;
+                }
+                if (!checkCollision(new THREE.Vector3(player.position.x, player.position.y, nextZ))) {
+                    player.position.z = nextZ;
+                }
+
+                // Apply Y Velocity
+                player.position.y += playerState.velocity.y * delta;
+
+                // Ground Collision
+                if (player.position.y < 1) {
+                    player.position.y = 1;
+                    playerState.velocity.y = 0;
+                    playerState.onGround = true;
+                } else {
+                    playerState.onGround = false;
+                }
+
+                // Camera Follow Logic (Third Person)
+                const idealOffset = new THREE.Vector3(0, 5, 8); // Behind and up
+                // Rotate offset based on mouse look (which rotates the camera object in PointerLock)
+                // Actually, PointerLock rotates the camera directly. We need to calculate position relative to player.
+                
+                // Get camera rotation only on Y axis for position, but keep pitch for view
+                const camRotY = new THREE.Euler(0, camera.rotation.y, 0, 'YXZ');
+                idealOffset.applyEuler(camRotY);
+                
+                const idealPosition = new THREE.Vector3().copy(player.position).add(idealOffset);
+                
+                // Smooth camera movement
+                camera.position.lerp(idealPosition, 0.1);
+                
+                // Ensure camera looks at player (slightly above head)
+                const lookAtPos = new THREE.Vector3(player.position.x, player.position.y + 1, player.position.z);
+                camera.lookAt(lookAtPos);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // Handle Window Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
